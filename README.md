@@ -35,6 +35,7 @@ ctest --test-dir C:\workspace\qkd-pa-constructor\build -C Release --output-on-fa
 6. Run selected diagnostics
 7. Export a stream for **external** NIST STS
 8. Help
+9. Select the custom recipe or the selected 113 preset
 0. Exit
 
 In a recipe, `theta:3` is **three consecutive individual Theta stages**, not three rounds. The entire one-round recipe repeats `T` times. `lambda` and `pi` each apply once per mention; `gamma` is automatic and may not be placed inside a round. `N` must equal `40 * 2^k` with `k >= 1`. Output rate is implemented by selecting `round(rate * 40)` output columns; the achieved rate is therefore discretized.
@@ -58,6 +59,27 @@ In a recipe, `theta:3` is **three consecutive individual Theta stages**, not thr
 ```powershell
 & "C:\workspace\qkd-pa-constructor\build\Release\qkd_pa_constructor.exe" --n 1280 --T 1 --sequence lambda,pi,theta:6 --sac 0 --bic 0 --buc 0 --reps 1 --export-nist output.bin --sequences 100
 ```
+
+## Run the selected two-round configuration
+
+Build against the matching base library containing `include/qkd/selected113.hpp`.
+Choose menu item 9 and enter `selected113`, or run from the constructor repository root:
+
+```powershell
+.\build\Release\qkd_pa_constructor.exe --preset selected113 --n 655360 --rate 0.125 --sac 20 --bic 20 --buc 20 --reps 5
+```
+
+The preset takes its schedule from the base library. With 655360 input bits the
+rounds each execute Λ, three Θ stages, Π and three more Θ stages. The 12 distance
+exponents run from 2 through 13 across both rounds. The final Γ brings the count
+to 17 sequential operations. Changing the frame size recalculates both rounds,
+including an unequal split when the stage count is odd. The minimum frame is 320 bits.
+
+The preset fixes variant 113, T=2, the primitive order and the distances. Frame
+size, rate, initialization seed, diagnostics and export controls remain configurable.
+Select `custom` in menu item 9 to restore your previous custom settings. Existing CLI calls use the custom
+recipe by default. The standalone research sweeps are available as `qkd_ca_study`
+in the base repository.
 
 ## Scientific limitations
 

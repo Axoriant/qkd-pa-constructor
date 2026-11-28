@@ -1,4 +1,5 @@
 #include "qkd/cellular.hpp"
+#include "qkd/selected113.hpp"
 #include "qkd/metrics.hpp"
 #include <algorithm>
 #include <cctype>
@@ -10,10 +11,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 struct Settings {
+    bool selected113 = false;
     int n = 1280;
     double rate = 0.125;
     int variant = 113;
@@ -131,6 +134,15 @@ struct Prepared {
     std::vector<int> exps;
     int theta_count;
     explicit Prepared(const Settings& cfg) : ca({cfg.n, cfg.rate, cfg.variant, cfg.seed}) {
+        if (cfg.selected113) {
+            if (cfg.variant != 113 || cfg.rounds != 2)
+                throw std::invalid_argument("selected113 requires --variant 113 and --T 2");
+            auto plan = qkd::skip_small_113_schedule(ca.distance_levels());
+            ops = std::move(plan.operations);
+            exps = std::move(plan.distance_exponents);
+            theta_count = static_cast<int>(exps.size());
+            return;
+        }
         if (cfg.rounds < 1 || cfg.rounds > 100) throw std::invalid_argument("T must be 1..100");
         const auto round = parse_round(cfg.sequence);
         if (round.size() * static_cast<std::size_t>(cfg.rounds) > 8192)
@@ -151,11 +163,23 @@ void show_settings(const Settings& cfg) {
     Prepared p(cfg);
     std::cout << "\n--- Current configuration ---\n"
               << "Frame N: " << cfg.n << " bits; output: " << p.ca.output_bits() << " bits\n"
-              << "Variant: " << cfg.variant << "; compression rate: " << cfg.rate << "\n"
-              << "T: " << cfg.rounds << "; round: " << cfg.sequence << "\n"
-              << "Theta: " << p.theta_count << " stages total; sequential operations: "
+              << "Variant: " << cfg.variant << "; compression rate: " << cfg.rate << "\n";
+    if (cfg.selected113) {
+        std::cout << "Preset: selected113 (T=2, SKIP_SMALL)\n";
+        int round = 0;
+        for (auto op : p.ops) {
+            if (op == qkd::Primitive::Lambda) std::cout << "\nRound " << ++round << ": Lambda";
+            else std::cout << (op == qkd::Primitive::Pi ? " Pi" : " Theta");
+        }
+        std::cout << "\nDistance exponents:";
+        for (int exp : p.exps) std::cout << ' ' << exp;
+        std::cout << '\n';
+    } else {
+        std::cout << "T: " << cfg.rounds << "; round: " << cfg.sequence << "\n"
+                  << "Distance exponents: " << (cfg.distances.empty() ? "automatic; global stage counter" : cfg.distances) << "\n";
+    }
+    std::cout << "Theta: " << p.theta_count << " stages total; sequential operations: "
               << p.ops.size() + 1 << " (final Gamma included)\n"
-              << "Distance exponents: " << (cfg.distances.empty() ? "automatic; global stage counter" : cfg.distances) << "\n"
               << "SAC trials: " << cfg.metrics.sac_trials << "; BIC trials: " << cfg.metrics.bic_trials
               << "; BUC trials: " << cfg.metrics.buc_trials
               << "; timing repetitions: " << cfg.metrics.time_reps << " (0 = disabled)\n";
@@ -197,13 +221,16 @@ void update_parameters(Settings& cfg) {
     Settings next = cfg;
     next.n = parse_int32(ask("Input frame size in bits N", std::to_string(next.n)), "N");
     next.rate = parse_double(ask("Compression rate (e.g. 0.125 or 0.425)", std::to_string(next.rate)), "rate");
-    next.variant = parse_int32(ask("CA variant (113 or 123)", std::to_string(next.variant)), "variant");
-    next.rounds = parse_int32(ask("Round count T", std::to_string(next.rounds)), "T");
+    if (!next.selected113) {
+        next.variant = parse_int32(ask("CA variant (113 or 123)", std::to_string(next.variant)), "variant");
+        next.rounds = parse_int32(ask("Round count T", std::to_string(next.rounds)), "T");
+    }
     next.seed = parse_uint64(ask("Initialization seed (decimal or 0x...)", std::to_string(next.seed)), "seed");
     (void)Prepared(next);
     cfg = next;
 }
 void update_recipe(Settings& cfg) {
+    if (cfg.selected113) throw std::invalid_argument("Select custom in menu 9 to edit the sequence");
     Settings next = cfg;
     std::cout << "Enter comma-separated primitives, e.g. lambda,theta:3,pi,theta:2\n"
               << "L=lambda, P=pi, B=theta. One Gamma is always applied at the end.\n";
@@ -226,6 +253,7 @@ void update_trials(Settings& cfg) {
     cfg = next;
 }
 void update_distances(Settings& cfg) {
+    if (cfg.selected113) throw std::invalid_argument("Select custom in menu 9 to edit distances");
     std::cout << "Exponents 0,1,2,... mean distances 1,2,4,... rows.\n"
               << "Enter AUTO to restore the default global stage schedule.\n";
     Settings next = cfg;
@@ -240,6 +268,7 @@ void print_help() {
               << "With no arguments: interactive menu. With arguments: run the specified recipe once.\n"
               << "Options:\n"
               << "  --menu                       Interactive menu\n"
+              << "  --preset custom|selected113  Custom recipe (default), or 113/T=2/SKIP_SMALL/split Pi\n"
               << "  --n 40960                    Input bit count (N=40*power of 2)\n"
               << "  --rate 0.125                 Output ratio (40-column approximation)\n"
               << "  --variant 113|123            Row shift rule\n"
@@ -252,6 +281,7 @@ void print_help() {
               << "  --help                       Show this message\n";
 }
 void menu(Settings& cfg) {
+    Settings saved_custom = cfg;
     for (;;) {
         std::cout << "\n========== QKD PA CONSTRUCTOR ==========\n"
                   << "1. Input frame, variant, rate, T, seed\n"
@@ -262,6 +292,7 @@ void menu(Settings& cfg) {
                   << "6. Run diagnostics\n"
                   << "7. Export output stream for external NIST STS\n"
                   << "8. Command-line help\n"
+                  << "9. Select custom recipe or selected113 preset\n"
                   << "0. Exit\nChoice: " << std::flush;
         std::string choice;
         if (!std::getline(std::cin, choice)) break;
@@ -282,6 +313,20 @@ void menu(Settings& cfg) {
                     break;
                 }
                 case 8: print_help(); break;
+                case 9: {
+                    Settings next = cfg;
+                    const auto preset = lower(ask("Preset (custom or selected113)", cfg.selected113 ? "selected113" : "custom"));
+                    if (preset != "custom" && preset != "selected113") throw std::invalid_argument("Unknown preset");
+                    next.selected113 = preset == "selected113";
+                    if (next.selected113 == cfg.selected113) break;
+                    if (!next.selected113) { cfg = saved_custom; break; }
+                    next.rounds = 2;
+                    next.variant = 113;
+                    (void)Prepared(next);
+                    saved_custom = cfg;
+                    cfg = next;
+                    break;
+                }
                 default: std::cout << "Unknown menu choice.\n";
             }
         } catch (const std::exception& e) {
@@ -290,11 +335,17 @@ void menu(Settings& cfg) {
     }
 }
 void parse_cli(Settings& cfg, int argc, char** argv) {
+    bool explicit_recipe = false;
     for (int i = 1; i < argc; ++i) {
         const std::string key = argv[i];
         if (i + 1 >= argc) throw std::invalid_argument("Missing value for " + key);
         const std::string value = argv[++i];
-        if (key == "--n") cfg.n = parse_int32(value, "N");
+        if (key == "--sequence" || key == "--distance-exponents") explicit_recipe = true;
+        if (key == "--preset") {
+            if (value != "custom" && value != "selected113") throw std::invalid_argument("Unknown preset " + value);
+            cfg.selected113 = value == "selected113";
+        }
+        else if (key == "--n") cfg.n = parse_int32(value, "N");
         else if (key == "--rate") cfg.rate = parse_double(value, "rate");
         else if (key == "--variant") cfg.variant = parse_int32(value, "variant");
         else if (key == "--T") cfg.rounds = parse_int32(value, "T");
@@ -310,6 +361,8 @@ void parse_cli(Settings& cfg, int argc, char** argv) {
         else if (key == "--sequences") cfg.nist_sequences = parse_int32(value, "sequences");
         else throw std::invalid_argument("Unknown option " + key);
     }
+    if (cfg.selected113 && explicit_recipe)
+        throw std::invalid_argument("selected113 defines its own sequence and distance exponents");
 }
 } // namespace
 
