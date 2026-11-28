@@ -1,86 +1,61 @@
-# QKD PA Constructor — interactive command-line prototype
+# Конструктор функций усиления секретности
 
-This repository provides a **menu-driven C++17 constructor** of cellular-automaton-based privacy-amplification recipes. It reuses the `qkd_core` library from [qkd-privacy-amplification](https://github.com/Axoriant/qkd-privacy-amplification); it does not duplicate the core transformations.
+Консольная программа собирает композиции из примитивов двумерного клеточного автомата и запускает выбранные проверки. Преобразования и расчёт показателей выполняет библиотека [qkd_core](https://github.com/Axoriant/qkd-privacy-amplification). Матрица Тёплица доступна отдельно в базовой программе.
 
-**Implemented:** choose frame size, compression rate, CA variant 113/123, initialization seed, number of rounds, order and multiplicity of Lambda/Pi/Theta, explicit Theta distance exponents, and SAC-like/BIC-like/BUC-like/timing diagnostics. Export output bytes for **external** NIST STS. One Gamma compression runs at the very end. The Theta stage counter **does not reset between rounds**.
+## Запуск в Windows
 
-**Not implemented:** graphical drag-and-drop editing, automatic discovery of cryptographically secure recipes, built-in NIST STS execution, or arbitrary new user-defined primitive plugins. Toeplitz is available in the base project as a standalone method, not as a composable CA primitive.
-
-## Windows / Visual Studio 2022 (Release x64)
-
-Keep both repositories side by side:
-
-```text
-C:\workspace\
-  qkd-privacy-amplification\
-  qkd-pa-constructor\
-```
-
-Run these commands in **Developer PowerShell for VS 2022** from any directory:
+Поместите оба репозитория рядом в `C:\workspace`. В Developer PowerShell for VS 2022 выполните команды:
 
 ```powershell
-cmake -S C:\workspace\qkd-pa-constructor -B C:\workspace\qkd-pa-constructor\build -G "Visual Studio 17 2022" -A x64
-cmake --build C:\workspace\qkd-pa-constructor\build --config Release
-ctest --test-dir C:\workspace\qkd-pa-constructor\build -C Release --output-on-failure
-& "C:\workspace\qkd-pa-constructor\build\Release\qkd_pa_constructor.exe"
+cd C:\workspace
+cmake -S qkd-pa-constructor -B build-constructor -G "Visual Studio 17 2022" -A x64
+cmake --build build-constructor --config Release
+ctest --test-dir build-constructor -C Release --output-on-failure
+.\build-constructor\Release\qkd_pa_constructor.exe
 ```
 
-**With no command-line arguments, the interactive menu opens.** The menu offers:
+Без параметров открывается меню. Выберите пункт по номеру. Нажатие Enter при вводе параметра сохраняет значение в квадратных скобках.
 
-1. Frame size, variant, rate, round count and initialization seed
-2. Primitive sequence/order, e.g. `lambda,theta:3,pi,theta:2`
-3. Enable/disable SAC, BIC, BUC and timing (set a trial count to `0` to skip)
-4. Change the per-stage Theta distance exponents (or `AUTO`)
-5. Show current configuration
-6. Run selected diagnostics
-7. Export a stream for **external** NIST STS
-8. Help
-9. Select the custom recipe or the selected 113 preset
-0. Exit
+| Пункт | Действие |
+|---|---|
+| 1 | Настроить размер кадра, вариант 113 или 123, коэффициент сжатия, число раундов и генератор |
+| 2 | Ввести порядок примитивов одного раунда |
+| 3 | Указать число испытаний SAC-like, BIC-like, BUC-like и замеров времени. Ноль отключает соответствующую проверку |
+| 4 | Задать показатели расстояний для этапов Θ или ввести `AUTO` |
+| 5 | Посмотреть текущую конфигурацию |
+| 6 | Запустить выбранные проверки |
+| 7 | Записать двоичный файл для внешней программы NIST STS |
+| 8 | Посмотреть справку по командной строке |
+| 9 | Ввести `1` для своей композиции или `2` для готового варианта 113 |
+| 0 | Выйти из программы |
 
-In a recipe, `theta:3` is **three consecutive individual Theta stages**, not three rounds. The entire one-round recipe repeats `T` times. `lambda` and `pi` each apply once per mention; `gamma` is automatic and may not be placed inside a round. `N` must equal `40 * 2^k` with `k >= 1`. Output rate is implemented by selecting `round(rate * 40)` output columns; the achieved rate is therefore discretized.
+## Как собрать композицию
 
-### Example without the menu
+Размер кадра в битах равен `N = 40 × 2^k`, где `k ≥ 1`. Число выходных столбцов равно `round(40 × rate)`. Коэффициент сжатия можно вводить с точкой или запятой.
+
+В пункте 2 введите, например, `lambda,theta:3,pi,theta:2`. За один раунд программа применит локальное правило Λ, три этапа «бабочки» Θ, сдвиг строк Π и ещё два этапа Θ. Допустимы сокращения `L`, `P` и `B`. Раунд повторяется `T` раз, сжатие Γ выполняется один раз в конце. Для ручной композиции выберите от 1 до 100 раундов.
+
+В пункте 4 можно задать расстояния. Например, для `N=1280`, `T=1` и раунда `lambda,pi,theta:3` введите `0,4,2`. Это расстояния 1, 16 и 4 строки. Длина списка должна совпадать с числом этапов Θ во всех раундах. В режиме `AUTO` показатель равен остатку от деления сквозного номера этапа на число уровней.
+
+## Выбранный вариант 113
+
+Пункт **9 → 2** включает двухраундовую конфигурацию с исключением малых масштабов межстрочного перемешивания (`selected113`, `SKIP_SMALL`). При `N=655360` каждый раунд имеет порядок **Λ → 3Θ → Π → 3Θ**. Показатели расстояний проходят от 2 до 13 один раз за оба раунда. С учётом Γ получается 17 последовательных операций. При изменении размера кадра программа пересчитывает расписание. Минимальный размер для этой конфигурации — 320 бит. Пункт **9 → 1** восстанавливает предыдущую пользовательскую композицию.
+
+Тот же запуск из `C:\workspace`:
 
 ```powershell
-& "C:\workspace\qkd-pa-constructor\build\Release\qkd_pa_constructor.exe" --n 40960 --rate 0.125 --variant 113 --T 3 --sequence lambda,theta:2,pi,theta:3 --sac 500 --bic 400 --buc 400 --reps 10
+.\build-constructor\Release\qkd_pa_constructor.exe --preset selected113 --n 655360 --rate 0.125 --sac 20 --bic 20 --buc 20 --reps 5
 ```
 
-**Select only SAC and timing:**
+Примеры ручной композиции, выбора отдельных проверок и экспорта:
 
 ```powershell
-& "C:\workspace\qkd-pa-constructor\build\Release\qkd_pa_constructor.exe" --n 1280 --T 2 --sequence lambda,theta,pi,theta --sac 500 --bic 0 --buc 0 --reps 10
+$cli = '.\build-constructor\Release\qkd_pa_constructor.exe'
+& $cli --n 40960 --variant 113 --T 3 --sequence 'lambda,theta:2,pi,theta:3' --sac 500 --bic 400 --buc 400 --reps 10
+& $cli --n 1280 --T 2 --sequence 'lambda,theta,pi,theta' --sac 500 --bic 0 --buc 0 --reps 10
+& $cli --n 1280 --T 1 --sequence 'lambda,pi,theta:6' --sac 0 --bic 0 --buc 0 --reps 1 --export-nist 'выход.bin' --sequences 100
 ```
 
-**Custom Theta distances:** `--T 1 --sequence lambda,pi,theta:3 --distance-exponents 0,4,2` (for `N=1280`, distance exponents allowed are 0..4). The number of distance exponents must equal **total Theta calls across all rounds**. When omitted, exponents run `stage % ceil(log2(N / 40))` globally.
+## Как читать результаты
 
-**Export only to external NIST STS (still prints a timing result):**
-
-```powershell
-& "C:\workspace\qkd-pa-constructor\build\Release\qkd_pa_constructor.exe" --n 1280 --T 1 --sequence lambda,pi,theta:6 --sac 0 --bic 0 --buc 0 --reps 1 --export-nist output.bin --sequences 100
-```
-
-## Run the selected two-round configuration
-
-Build against the matching base library containing `include/qkd/selected113.hpp`.
-Choose menu item 9 and enter `selected113`, or run from the constructor repository root:
-
-```powershell
-.\build\Release\qkd_pa_constructor.exe --preset selected113 --n 655360 --rate 0.125 --sac 20 --bic 20 --buc 20 --reps 5
-```
-
-The preset takes its schedule from the base library. With 655360 input bits the
-rounds each execute Λ, three Θ stages, Π and three more Θ stages. The 12 distance
-exponents run from 2 through 13 across both rounds. The final Γ brings the count
-to 17 sequential operations. Changing the frame size recalculates both rounds,
-including an unequal split when the stage count is odd. The minimum frame is 320 bits.
-
-The preset fixes variant 113, T=2, the primitive order and the distances. Frame
-size, rate, initialization seed, diagnostics and export controls remain configurable.
-Select `custom` in menu item 9 to restore your previous custom settings. Existing CLI calls use the custom
-recipe by default. The standalone research sweeps are available as `qkd_ca_study`
-in the base repository.
-
-## Scientific limitations
-
-The built-in diagnostics estimate *average changed output bit percentage*, *correlations between shifted output-difference vectors*, and *byte-frequency chi-square/255*. These are **not strict SAC/BIC proofs**, not the complete NIST STS suite, and not evidence of a universally hash family or quantum key distribution security. A near-50% average does not by itself establish strict SAC. Timings cover transformation calls only, not all input generation or precomputation. Toeplitz, currently stored explicitly in the base module, is not suitable for very large frames without optimizing its implementation.
+`SAC_like_percent` — средняя доля изменившихся выходных битов в процентах при инверсии одного входного бита. `BIC_shift_rho` характеризует корреляцию битов выходной разности при заданных сдвигах. `BUC_chi2_df` — величина χ²/255 для частот выходных байтов. `median_ms` — медианное время одного преобразования в миллисекундах. Для отключённой проверки выводится «пропущено». Эти измерения описывают статистические свойства исследованных выборок. Обоснование безопасности усиления секретности требует отдельного анализа.
